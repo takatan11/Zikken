@@ -1,0 +1,14 @@
+既存の braille_written_cnn フォルダに Python 4ファイルを追加する。model.py と collect_manual_batch.py は既存のものを使用。上書き不要。
+1. python check_dataset.py
+   dataset_report/ に pattern_counts.csv, issues.csv, corrections.csv を作成する。入力ファイルは変更しない。
+   SMALL_ROI は暫定的な解像度警告。NO_BATCH_METADATA は旧手動収集データにも出る。目視確認が必要。
+2. python live_batch.py --rows 2 --cols 4 --demo --recalibrate
+   四隅を選択し Enter。q 終了、r 再設定、p 現在のラベルを出力。DEMO は未学習モデル。
+   --image "ファイル.png" で静止画でも試せる。固定位置・向きで使用。遮蔽や入力完了の判定は未実装。
+   学習後: python live_batch.py --rows 5 --cols 15 --weights braille_baseline.pth --recalibrate
+3. python train_experiment.py --epochs 30
+   python train_experiment.py --epochs 30 --augment
+   それぞれ braille_baseline.pth と braille_augmented.pth に保存。検証精度で比較し、最終選択後だけテスト。
+   python train_experiment.py --test --output braille_augmented.pth
+   選択したファイル名を --output に指定。既存の train_unicode.py は変更しない。
+   拡張は train のみ。上下左右反転なし。切り出しに余白があり、変換後も全6点が見えることを確認。

@@ -43,7 +43,7 @@ def columns(face, mirror=False):
     return (right, left) if mirror else (left, right)
 
 
-def preview(frame, max_w=1200, max_h=720):
+def preview(frame, max_w=960, max_h=540):
     h, w = frame.shape[:2]
     scale = min(1., max_w/w, max_h/h)
     small = cv2.resize(frame, (max(1, round(w*scale)), max(1, round(h*scale))), interpolation=cv2.INTER_AREA)

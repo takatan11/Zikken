@@ -50,6 +50,18 @@ def preview(frame, max_w=960, max_h=540):
     return small, w/small.shape[1], h/small.shape[0]
 
 
+def capture_preview(frame, banner=None):
+    if banner is None:
+        return preview(frame)[0]
+    banner_height, width = banner.shape[:2]
+    small = preview(frame, max_w=width, max_h=540 - banner_height)[0]
+    canvas = np.full((banner_height + small.shape[0], width, 3), 33, np.uint8)
+    canvas[:banner_height] = banner
+    left = (width - small.shape[1]) // 2
+    canvas[banner_height:, left:left + small.shape[1]] = small
+    return canvas
+
+
 def open_camera(args):
     system = platform.system()
     cam = args.camera_id if args.camera_id is not None else int(os.getenv('CAMERA_ID', '1' if system == 'Windows' else '0'))
@@ -63,14 +75,14 @@ def open_camera(args):
     return cap
 
 
-def freeze(cap):
+def freeze(cap, *, banner=None):
     name = 'Batch camera: f capture / q quit'
     try:
         while True:
             ok, frame = cap.read()
             if not ok:
                 raise RuntimeError('Cannot read camera frame.')
-            cv2.imshow(name, preview(frame)[0])
+            cv2.imshow(name, capture_preview(frame, banner))
             key = cv2.waitKey(1) & 255
             if key == ord('f'):
                 print('Actual frame:', frame.shape[1], 'x', frame.shape[0])
@@ -116,15 +128,90 @@ def make_grid(corners, rows, cols, shape):
     return rects
 
 
-def grid_overlay(frame, rects, cols):
+def _opening_span(profile, origin, center, size):
+    bright = np.flatnonzero(profile >= .40)
+    # Small gaps can be embossed dots or shadows within the same opening.
+    gaps = np.flatnonzero(np.diff(bright) > max(2, round(size * .09))) + 1
+    matches = []
+    for span in np.split(bright, gaps):
+        if not span.size or span[0] == 0 or span[-1] == len(profile) - 1:
+            continue
+        start = origin + int(span[0])
+        stop = origin + int(span[-1]) + 1
+        if .52 * size <= stop - start <= 1.04 * size and abs((start + stop) / 2 - center) <= .43 * size:
+            matches.append((start, stop))
+    return matches[0] if len(matches) == 1 else None
+
+
+def _find_opening(mask, rect):
+    x1, y1, x2, y2 = rect
+    width, height = x2 - x1, y2 - y1
+    cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+    frame_h, frame_w = mask.shape
+
+    x_pad = round(.38 * width)
+    left, right = max(0, x1 - x_pad), min(frame_w, x2 + x_pad)
+    strip = round(.2 * height)
+    x_profile = mask[cy - strip:cy + strip, left:right].mean(axis=0)
+    x_span = _opening_span(x_profile, left, cx, width)
+    if x_span is None:
+        return None
+
+    lo_x, hi_x = x_span
+    mid_x = (lo_x + hi_x) // 2
+    strip = max(1, round(.25 * (hi_x - lo_x)))
+    y_pad = round(.4 * height)
+    top, bottom = max(0, y1 - y_pad), min(frame_h, y2 + y_pad)
+    y_profile = mask[top:bottom, mid_x - strip:mid_x + strip].mean(axis=1)
+    y_span = _opening_span(y_profile, top, cy, height)
+    if y_span is None:
+        return None
+    return lo_x, y_span[0], hi_x, y_span[1]
+
+
+def detect_green_corners(frame, previous_corners, rows, cols):
+    try:
+        previous = make_grid(previous_corners, rows, cols, frame.shape)
+    except (TypeError, ValueError):
+        return None
+
+    # OpenCV stores BGR. The light paper openings have less green-blue contrast.
+    mask = frame[:, :, 1].astype(np.int16) - frame[:, :, 0] < 32
+    frame_h, frame_w = mask.shape
+    corners = []
+    for index in (0, cols - 1, len(previous) - cols, len(previous) - 1):
+        opening = _find_opening(mask, previous[index])
+        if opening is None:
+            return None
+        x1, y1, x2, y2 = opening
+        px = max(2, round(.18 * (x2 - x1)))
+        py = max(2, round(.11 * (y2 - y1)))
+        corners.append([max(0, x1 - px), max(0, y1 - py), min(frame_w, x2 + px), min(frame_h, y2 + py)])
+
+    try:
+        rects = make_grid(corners, rows, cols, frame.shape)
+    except ValueError:
+        return None
+    # A plausible corner fit can still clip an interior cell on a skewed sheet.
+    for x1, y1, x2, y2 in rects:
+        opening = _find_opening(mask, (x1, y1, x2, y2))
+        if opening is None:
+            return None
+        left, top, right, bottom = opening
+        if min(left - x1, top - y1, x2 - right, y2 - bottom) < 2:
+            return None
+    return corners
+
+
+def grid_overlay(frame, rects, cols, *, banner=None):
     canvas = frame.copy()
     for i,(x1,y1,x2,y2) in enumerate(rects):
         cv2.rectangle(canvas,(x1,y1),(x2-1,y2-1),(0,230,255),2)
         cv2.putText(canvas,f'{i//cols+1},{i%cols+1}',(x1,max(15,y1+16)),cv2.FONT_HERSHEY_SIMPLEX,.48,(255,255,255),1,cv2.LINE_AA)
-    return preview(canvas)[0]
+    return capture_preview(canvas, banner)
 
 
-def calibrate(frame, plan, force=False):
+def calibrate(frame, plan, force=False, *, banner=None, auto_grid=False):
     rows,cols = plan['rows'],plan['cols']
     path = BASE / 'calibration' / f'manual_grid_{rows}x{cols}.json'
     cached = None
@@ -132,10 +219,18 @@ def calibrate(frame, plan, force=False):
         cached = json.loads(path.read_text(encoding='utf-8'))
         if cached.get('shape') != list(frame.shape[:2]):
             cached = None
+    if auto_grid and cached is None and not force:
+        print('No saved grid at this resolution. Select the corner cells once.')
     while True:
         if cached:
             corners = cached['corners']
             cached = None
+            if auto_grid:
+                corners = detect_green_corners(frame, corners, rows, cols)
+                if corners is None:
+                    print('Could not fit the green guide. Select the corner cells manually.')
+                    continue
+                print('Auto grid fitted. Check all cells; press r to select corners manually.')
         else:
             corners = []
             tl = select_box(frame, '1 TOP LEFT cell')
@@ -154,7 +249,7 @@ def calibrate(frame, plan, force=False):
             print(e)
             continue
         win = 'Grid check: Enter accept / r recalibrate / q quit'
-        cv2.imshow(win, grid_overlay(frame, rects, cols))
+        cv2.imshow(win, grid_overlay(frame, rects, cols, banner=banner))
         while True:
             key = cv2.waitKey(0)&255
             if key in (10,13,ord('r'),ord('q'),27): break

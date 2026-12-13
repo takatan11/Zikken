@@ -86,6 +86,38 @@ def select_labels(
     )
 
 
+def capture_banner(config):
+    start_row, start_right = config["start_row"], config["start_right"]
+    rows, cols = config["rows"], config["cols"]
+    mirror = config["mirror"]
+    cells = config["source_cell_ids"]
+    banner = np.full((110, 960, 3), 33, np.uint8)
+
+    def put(text, x, y, scale):
+        cv2.putText(banner, text, (x, y), cv2.FONT_HERSHEY_SIMPLEX,
+                    scale, (238, 238, 238), 1, cv2.LINE_AA)
+
+    put(f"Target: {config['sheet']}   Rows {start_row + 1}-{start_row + rows}   "
+        f"Cols {start_right + 1}-{start_right + cols} from sheet right", 16, 37, .62)
+    put(f"Camera corners   TL #{cells[0]}   TR #{cells[cols - 1]}   "
+        f"BL #{cells[-cols]}   BR #{cells[-1]}", 16, 70, .55)
+
+    x, y = 632, 30
+    cell_w, cell_h = 10, 8
+    map_left = start_right if mirror else 30 - start_right - cols
+    left, top = x + map_left * cell_w, y + start_row * cell_h
+    right, bottom = left + cols * cell_w, top + rows * cell_h
+    put("Sheet map (camera view)", x, 19, .46)
+    cv2.rectangle(banner, (left, top), (right - 1, bottom - 1), (98, 184, 228), -1)
+    for col in range(31):
+        line_x = x + col * cell_w
+        cv2.line(banner, (line_x, y), (line_x, y + 9 * cell_h), (112, 112, 112), 1)
+    for row in range(10):
+        line_y = y + row * cell_h
+        cv2.line(banner, (x, line_y), (x + 30 * cell_w, line_y), (112, 112, 112), 1)
+    return banner
+
+
 def confirm_auto_save(frame, rects, config, labels):
     cols = config["cols"]
     mirror = config["mirror"]
@@ -166,6 +198,11 @@ def main():
 
     p.add_argument("--image", type=Path)
     p.add_argument("--recalibrate", action="store_true")
+    p.add_argument(
+        "--auto-grid",
+        action="store_true",
+        help="Fit the green guide from the saved corner positions. --recalibrate selects corners manually."
+    )
 
     # 自動保存モード
     p.add_argument(
@@ -239,6 +276,7 @@ def main():
         start_right=args.start_right,
         auto_save=args.auto_save
     )
+    banner = capture_banner(config)
 
     # 画像取得
     if args.image:
@@ -257,7 +295,7 @@ def main():
         cap = batch.open_camera(args)
 
         try:
-            frame = batch.freeze(cap)
+            frame = batch.freeze(cap, banner=banner)
         finally:
             cap.release()
             cv2.destroyAllWindows()
@@ -297,7 +335,7 @@ def main():
 
         force = args.recalibrate
         while True:
-            rects = batch.calibrate(frame, config, force)
+            rects = batch.calibrate(frame, config, force, banner=banner, auto_grid=args.auto_grid)
             if rects is None:
                 return
             if not args.auto_save:

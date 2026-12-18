@@ -6,6 +6,10 @@
    四隅を選択し Enter。q 終了、r 再設定、p 現在のラベルを出力。DEMO は未学習モデル。
    --image "ファイル.png" で静止画でも試せる。固定位置・向きで使用。遮蔽や入力完了の判定は未実装。
    学習後: python live_batch.py --rows 5 --cols 15 --weights braille_baseline.pth --recalibrate
+   自動読み取り: python live_batch.py --weights braille_augmented.pth --auto-read
+   緑のガイドの打刻面をカメラに向ける。見えているマスを自動検出し、3回続けて同じ読みになったときに日本語を端末に表示する。
+   行の途中の空白は保持する。□は判定が不確か、または対応する読みがないマス。p は現在の読みを表示、q は終了。
+   JetsonでDroidCamを使う場合は --stream http://スマホのIP:4747/video を追加する。
 3. python train_experiment.py --epochs 30
    python train_experiment.py --epochs 30 --augment
    それぞれ braille_baseline.pth と braille_augmented.pth に保存。検証精度で比較し、最終選択後だけテスト。

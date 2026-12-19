@@ -41,6 +41,8 @@ def main():
     p.add_argument('--track-grid', action='store_true', help='Follow the green guide from the calibrated grid.')
     p.add_argument('--auto-read', action='store_true',
                    help='Find visible cells of the green guide and print Japanese kana automatically.')
+    p.add_argument('--predict-words', action='store_true',
+                   help='Suggest the next Japanese words after stable text in --auto-read mode.')
     p.add_argument('--jetson-power', nargs='?', type=float, const=0.0, metavar='WATTS',
                    help='Show Jetson VDD_IN power. Supply a target in watts to pace CNN inference.')
     p.add_argument('--threshold',type=float,default=.5); args=p.parse_args()
@@ -49,6 +51,8 @@ def main():
         p.error('--stream and --camera-id select different video sources.')
     if args.auto_read and (args.track_grid or args.recalibrate):
         p.error('--auto-read locates the grid automatically. Use it without --track-grid or --recalibrate.')
+    if args.predict_words and not args.auto_read:
+        p.error('--predict-words requires --auto-read.')
     power = None
     if args.jetson_power is not None:
         if not math.isfinite(args.jetson_power) or args.jetson_power < 0:
@@ -63,6 +67,15 @@ def main():
     model=BrailleCNN().to(device).eval()
     if not args.demo: model.load_state_dict(torch.load(args.weights,map_location=device,weights_only=True))
     else: print('DEMO: RANDOM WEIGHTS. Outputs are meaningless.')
+    suggestions = None
+    if args.predict_words:
+        from predict_words import LiveWordSuggestions, WordPredictor, format_suggestions
+
+        print('次の単語を予測するモデルを読み込んでいます。', flush=True)
+        try:
+            suggestions = LiveWordSuggestions(WordPredictor())
+        except RuntimeError as error:
+            p.error(str(error))
     cap=None
     def get_frame():
         if cap is None: return still.copy()
@@ -172,6 +185,16 @@ def main():
                             print('\n' + shown_text, flush=True)
                 if stable_reads >= 3:
                     status += ' | text in terminal' if candidate_text else ' | blank'
+                if suggestions is not None:
+                    try:
+                        words = suggestions.poll(candidate_text if stable_reads >= 3 else '')
+                    except (RuntimeError, ValueError) as error:
+                        print(f'単語予測を停止しました: {error}', flush=True)
+                        suggestions.close()
+                        suggestions = None
+                    else:
+                        if words is not None:
+                            print(format_suggestions(words), flush=True)
             status_height = 52 if power is not None else 29
             cv2.rectangle(canvas,(0,0),(min(canvas.shape[1],850),status_height),(25,25,25),-1)
             cv2.putText(canvas,status,(6,21),cv2.FONT_HERSHEY_SIMPLEX,.55,(255,255,255),1)
@@ -196,5 +219,7 @@ def main():
                 last_prediction = float('-inf')
     finally:
         if cap is not None: cap.release()
+        if suggestions is not None:
+            suggestions.close()
         cv2.destroyAllWindows()
 if __name__=='__main__': main()

@@ -1,10 +1,10 @@
 from pathlib import Path
 import cv2
 import torch
-from camera_utils import open_camera, freeze_frame, select_cell, crop_cell
 from model import BrailleCNN, preprocess
+from .camera_utils import open_camera, freeze_frame, select_cell, crop_cell
 
-BASE = Path(__file__).resolve().parent
+BASE = Path(__file__).resolve().parents[1]
 # Minimal demonstration dictionary. All other combinations remain as dot numbers.
 KANA = {(1,):'あ',(1,2):'い',(1,4):'う',(1,2,4):'え',(2,4):'お',(1,6):'か'}
 

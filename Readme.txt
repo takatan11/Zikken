@@ -14,7 +14,7 @@ translate.py 点字を日本語に翻訳する
 
 画像認識部分の開発に必要なファイルを追加しました。recognition ブランチで作業しています。
 
-・camera_utils.py：カメラの接続・画像取得
+・legacy/camera_utils.py：1マス認識の旧デモ用カメラ処理
 ・collect_manual_batch.py：複数マスの一括切り出し・ラベル付け
 ・collect_sheet_batch.py：labels.csv を利用したデータ収集
 ・labels.csv：各用紙の打刻予定パターン
@@ -22,7 +22,7 @@ translate.py 点字を日本語に翻訳する
 ・train_unicode.py：CNNの学習・評価
 ・train_experiment.py：データ拡張あり・なしの比較実験
 ・augmentation.py：データ拡張
-・live_recognition.py：単一マスの認識
+・legacy/live_recognition.py：1マス認識の旧デモ（ルートで python -m legacy.live_recognition を実行）
 ・live_batch.py：複数マスのリアルタイム認識
 ・README_manual.txt：データ収集方法の説明
 ・README_next.txt：学習・認識方法の説明

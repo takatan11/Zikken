@@ -1,7 +1,7 @@
 点字の一括撮影・手動ラベル付け（ランダム生成なし）
 
 【配置】collect_manual_batch.py と train_unicode.py を既存の braille_written_cnn に置く。
-既存 model.py が学習に必要。camera_utils.py は今回の収集プログラムでは使用しない。
+既存 model.py が学習に必要。legacy/camera_utils.py は旧デモで使用する。
 Python 3.11、OpenCV (GUI対応)、NumPy、PyTorch が必要。
 
 【撮影】
@@ -53,7 +53,7 @@ python collect_manual_batch.py test T01 --rows 2 --cols 4
 python train_unicode.py --epochs 30
 python train_unicode.py --test
 既存 model.py を使用。braille_written.pth が保存される。調整はvalで行いtestは最終評価。
-既存 live_recognition.py で1マス認識が可能（日本語変換は一部の文字のみ）。
+リポジトリのルートで python -m legacy.live_recognition を実行すると、1マス認識の旧デモを試せる（日本語変換は一部の文字のみ）。
 
 【制限】四隅の補間は固定した規則格子を前提とする。ずれがあれば再設定または個別調整。
 完全自動のマス検出、打刻判定、遮蔽判定は未実装。カメラ・GUI実機動作は未確認。

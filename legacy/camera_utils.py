@@ -1,3 +1,5 @@
+"""Camera helpers for the legacy single-cell demo."""
+
 import os
 import platform
 import cv2

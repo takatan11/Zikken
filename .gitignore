@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# VS Code
+.vscode/
+
+# データセット
+dataset/
+raw_images/
+occlusion_images/
+dataset_report/
+calibration/
+
+# 学習済みモデル
+*.pth
+*.pt
+
+# 過去のコード・試験画像
+archive/
+achive/
+trial_images/
+
+# OS
+.DS_Store
+Thumbs.db

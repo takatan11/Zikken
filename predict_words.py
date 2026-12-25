@@ -272,7 +272,9 @@ class PredictionDisplay:
 
     def update(self, text, words, status):
         reading = f'読み取り\n{text}' if text else '読み取り待ち'
-        result = f'{reading}\n\n{format_suggestions(words, self.stream.encoding)}' if text and words is not None else ''
+        result = reading if text else ''
+        if result and words is not None:
+            result = f'{reading}\n\n{format_suggestions(words, self.stream.encoding)}'
         if self.restore_mode is None:
             if result and result != self.last_result:
                 print(f'\n{result}', file=self.stream, flush=True)

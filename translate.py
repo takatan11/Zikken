@@ -42,6 +42,30 @@ _NUMBER_PUNCTUATION = {_mask('2'): '.', _mask('3'): ','}
 UNKNOWN = '□'
 
 
+_CELLS_BY_KANA = {kana: (cell,) for cell, kana in _KANA.items()}
+_CELLS_BY_KANA.update({
+    kana: (prefix, _CELLS_BY_KANA[base][0])
+    for prefix, forms in _PREFIXES.items()
+    for base, kana in forms.items()
+})
+
+
+def kana_to_braille(kana):
+    """Encode supported kana as Unicode braille in reading order."""
+    cells = []
+    index = 0
+    while index < len(kana):
+        part = kana[index:index + 2]
+        if part not in _CELLS_BY_KANA:
+            part = kana[index]
+        dots = _CELLS_BY_KANA.get(part)
+        if dots is None:
+            return None
+        cells.extend(chr(0x2800 + cell) for cell in dots)
+        index += len(part)
+    return ''.join(cells)
+
+
 def translate_row(labels):
     """Read one row of six-bit labels. None marks an uncertain cell."""
     cells = [int(label[::-1], 2) if label is not None else None for label in labels]

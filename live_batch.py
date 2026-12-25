@@ -1,6 +1,7 @@
 """Live braille recognition with manual grids, guide tracking, or automatic reading."""
 import argparse
 import math
+import sys
 import time
 from pathlib import Path
 import cv2
@@ -10,7 +11,7 @@ from braille_grid import detect_rows
 import collect_manual_batch as grid
 from jetson_power import JetsonPowerMonitor
 from model import BrailleCNN, preprocess
-from translate import translate_rows
+from translate import UNKNOWN, translate_rows
 BASE=Path(__file__).resolve().parent
 
 def predict(model, frame, rects, device):
@@ -68,14 +69,17 @@ def main():
     if not args.demo: model.load_state_dict(torch.load(args.weights,map_location=device,weights_only=True))
     else: print('DEMO: RANDOM WEIGHTS. Outputs are meaningless.')
     suggestions = None
+    display = None
+    prediction_error = ''
     if args.predict_words:
-        from predict_words import LiveWordSuggestions, WordPredictor, format_suggestions
+        from predict_words import LiveWordSuggestions, PredictionDisplay, WordPredictor
 
         print('次の単語を予測するモデルを読み込んでいます。', flush=True)
         try:
             suggestions = LiveWordSuggestions(WordPredictor())
         except RuntimeError as error:
             p.error(str(error))
+        display = PredictionDisplay(sys.stdout)
     cap=None
     def get_frame():
         if cap is None: return still.copy()
@@ -115,6 +119,8 @@ def main():
         elapsed = 0.0
         candidate_text = shown_text = ''
         stable_reads = 0
+        prediction_text = ''
+        prediction_words = None
         while True:
             frame = get_frame()
             if not args.auto_read and frame.shape[:2] != shape:
@@ -179,22 +185,44 @@ def main():
                     result = translate_camera_rows(labels, uncertain, cell_rows)
                     stable_reads = stable_reads + 1 if result == candidate_text else 1
                     candidate_text = result
-                    if stable_reads == 3 and candidate_text != shown_text:
+                    if display is None and stable_reads == 3 and candidate_text != shown_text:
                         shown_text = candidate_text
                         if shown_text:
                             print('\n' + shown_text, flush=True)
                 if stable_reads >= 3:
                     status += ' | text in terminal' if candidate_text else ' | blank'
-                if suggestions is not None:
-                    try:
-                        words = suggestions.poll(candidate_text if stable_reads >= 3 else '')
-                    except (RuntimeError, ValueError) as error:
-                        print(f'単語予測を停止しました: {error}', flush=True)
-                        suggestions.close()
-                        suggestions = None
-                    else:
-                        if words is not None:
-                            print(format_suggestions(words), flush=True)
+                if display is not None:
+                    confirmed = candidate_text if stable_reads >= 3 and UNKNOWN not in candidate_text else None
+                    if confirmed is not None and confirmed != prediction_text:
+                        prediction_text = confirmed
+                        prediction_words = None
+                    if suggestions is not None:
+                        try:
+                            # The suggestions belong to the confirmed reading on screen.
+                            words = suggestions.poll(prediction_text)
+                        except (RuntimeError, ValueError) as error:
+                            prediction_error = f'単語予測を停止しました: {error}'
+                            if display.restore_mode is None:
+                                print(prediction_error, file=sys.stderr, flush=True)
+                            suggestions.close()
+                            suggestions = None
+                        else:
+                            if words is not None:
+                                prediction_words = words
+                    message = prediction_error
+                    if not message:
+                        if not tracked:
+                            message = '緑のガイドを画面に収めてください。'
+                        elif confirmed is None:
+                            message = '読み取りを確認中です。'
+                        elif prediction_text and prediction_words is None:
+                            message = '続きの候補を計算中です。'
+                        if confirmed is None and prediction_text:
+                            if prediction_words is None:
+                                message += ' 前回の確定した読みで候補を計算中です。'
+                            else:
+                                message += ' 前回の確定結果を表示しています。'
+                    display.update(prediction_text, prediction_words, message)
             status_height = 52 if power is not None else 29
             cv2.rectangle(canvas,(0,0),(min(canvas.shape[1],850),status_height),(25,25,25),-1)
             cv2.putText(canvas,status,(6,21),cv2.FONT_HERSHEY_SIMPLEX,.55,(255,255,255),1)
@@ -205,7 +233,10 @@ def main():
             if key in (ord('q'),27): break
             if key==ord('p'):
                 if args.auto_read:
-                    print(candidate_text if stable_reads >= 3 and candidate_text else status)
+                    if display is None:
+                        print(candidate_text if stable_reads >= 3 and candidate_text else status)
+                    else:
+                        display.inspect(candidate_text if probs is not None and candidate_text else status)
                 elif labels:
                     for r in range(args.rows): print(' '.join(labels[r*args.cols:(r+1)*args.cols]))
                 else:
@@ -221,5 +252,7 @@ def main():
         if cap is not None: cap.release()
         if suggestions is not None:
             suggestions.close()
+        if display is not None:
+            display.close()
         cv2.destroyAllWindows()
 if __name__=='__main__': main()

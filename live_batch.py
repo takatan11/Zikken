@@ -1,6 +1,8 @@
 """Live braille recognition with manual grids, guide tracking, or automatic reading."""
 import argparse
+from collections import deque
 import math
+from os.path import commonprefix
 import sys
 import time
 from pathlib import Path
@@ -20,14 +22,35 @@ def predict(model, frame, rects, device):
 
 def translate_camera_rows(labels, uncertain, rows):
     # The trained model sees the writing face. Read each camera row right to left.
-    cells = [None if unsure else label for label, unsure in zip(labels, uncertain)]
     ordered = []
     start = 0
     for row in rows:
         stop = start + len(row)
-        ordered.append(list(reversed(cells[start:stop])))
+        row_labels = labels[start:stop][::-1]
+        row_uncertain = uncertain[start:stop][::-1]
+        written = [index for index, label in enumerate(row_labels) if label != '000000']
+        # Near-threshold blank cells in the margins are common. Keep uncertainty inside the text.
+        if written:
+            ordered.append([None if row_uncertain[index] else row_labels[index]
+                            for index in range(written[0], written[-1] + 1)])
+        else:
+            ordered.append([])
         start = stop
     return translate_rows(ordered)
+
+
+def stable_camera_reading(readings, previous):
+    if len(readings) < readings.maxlen:
+        return None
+    latest = readings[-1]
+    if all(text == latest for text in readings):
+        return latest if not latest or latest.strip(f' {UNKNOWN}\n') else None
+
+    # A changing tail must not block the shared beginning or erase a longer confirmed reading.
+    beginning = commonprefix([text.partition(UNKNOWN)[0] for text in readings])
+    if beginning.strip() and not previous.startswith(beginning.rstrip()):
+        return beginning + UNKNOWN
+    return None
 
 
 def main():
@@ -44,6 +67,8 @@ def main():
                    help='Find visible cells of the green guide and print Japanese kana automatically.')
     p.add_argument('--predict-words', action='store_true',
                    help='Suggest the next Japanese words after stable text in --auto-read mode.')
+    p.add_argument('--web-ui', action='store_true',
+                   help='Show automatic reading in the monitor layout at http://127.0.0.1:8765/.')
     p.add_argument('--jetson-power', nargs='?', type=float, const=0.0, metavar='WATTS',
                    help='Show Jetson VDD_IN power. Supply a target in watts to pace CNN inference.')
     p.add_argument('--threshold',type=float,default=.5); args=p.parse_args()
@@ -54,6 +79,8 @@ def main():
         p.error('--auto-read locates the grid automatically. Use it without --track-grid or --recalibrate.')
     if args.predict_words and not args.auto_read:
         p.error('--predict-words requires --auto-read.')
+    if args.web_ui and not args.auto_read:
+        p.error('--web-ui requires --auto-read.')
     power = None
     if args.jetson_power is not None:
         if not math.isfinite(args.jetson_power) or args.jetson_power < 0:
@@ -70,6 +97,7 @@ def main():
     else: print('DEMO: RANDOM WEIGHTS. Outputs are meaningless.')
     suggestions = None
     display = None
+    web = None
     prediction_error = ''
     if args.predict_words:
         from predict_words import LiveWordSuggestions, PredictionDisplay, WordPredictor
@@ -79,7 +107,8 @@ def main():
             suggestions = LiveWordSuggestions(WordPredictor())
         except RuntimeError as error:
             p.error(str(error))
-        display = PredictionDisplay(sys.stdout)
+        if not args.web_ui:
+            display = PredictionDisplay(sys.stdout)
     cap=None
     def get_frame():
         if cap is None: return still.copy()
@@ -87,6 +116,14 @@ def main():
         if not ok: raise RuntimeError('Cannot read camera frame')
         return frame
     try:
+        if args.web_ui:
+            from reading_web import ReadingWebDisplay
+
+            try:
+                web = ReadingWebDisplay(args.predict_words)
+            except OSError as error:
+                p.error(f'Could not start the monitor layout: {error}')
+            print(f'モニターで {web.url} を開いてください。終了は Ctrl+C。', flush=True)
         if args.image:
             still=cv2.imdecode(np.frombuffer(args.image.read_bytes(),np.uint8),cv2.IMREAD_COLOR)
             if still is None: raise ValueError('Cannot decode image')
@@ -117,10 +154,11 @@ def main():
         prediction_positions = None
         last_prediction = float('-inf')
         elapsed = 0.0
-        candidate_text = shown_text = ''
-        stable_reads = 0
-        prediction_text = ''
-        prediction_words = None
+        candidate_text = ''
+        readings = deque(maxlen=3)
+        confirmed_text = ''
+        confirmed_prefix = ''
+        confirmed_words = None
         while True:
             frame = get_frame()
             if not args.auto_read and frame.shape[:2] != shape:
@@ -143,6 +181,7 @@ def main():
             canvas = frame.copy()
             labels = []
             status = 'Grid not found | r recalibrate'
+            message = ''
             predicted = False
             if tracked:
                 mode = 'DEMO RANDOM' if args.demo else 'MODEL'
@@ -177,64 +216,76 @@ def main():
             else:
                 probs = None
             if args.auto_read:
+                confirmed = None
                 if probs is None:
-                    stable_reads = 0
+                    readings.clear()
                     if not tracked:
                         status = 'Grid not found | keep the green guide in view'
                 elif predicted:
-                    result = translate_camera_rows(labels, uncertain, cell_rows)
-                    stable_reads = stable_reads + 1 if result == candidate_text else 1
-                    candidate_text = result
-                    if display is None and stable_reads == 3 and candidate_text != shown_text:
-                        shown_text = candidate_text
-                        if shown_text:
-                            print('\n' + shown_text, flush=True)
-                if stable_reads >= 3:
-                    status += ' | text in terminal' if candidate_text else ' | blank'
-                if display is not None:
-                    confirmed = candidate_text if stable_reads >= 3 and UNKNOWN not in candidate_text else None
-                    if confirmed is not None and confirmed != prediction_text:
-                        prediction_text = confirmed
-                        prediction_words = None
+                    candidate_text = translate_camera_rows(labels, uncertain, cell_rows)
+                    readings.append(candidate_text)
+                if probs is not None:
+                    confirmed = stable_camera_reading(readings, confirmed_text)
+                if confirmed is not None and confirmed != confirmed_text:
+                    confirmed_text = confirmed
+                    prefix = confirmed.partition(UNKNOWN)[0].rstrip()
+                    if prefix != confirmed_prefix:
+                        confirmed_prefix = prefix
+                        confirmed_words = None
+                    if display is None and web is None and confirmed_text:
+                        print('\n' + confirmed_text, flush=True)
+                if confirmed_text:
+                    status += ' | text in browser' if web is not None else ' | text in terminal'
+                elif confirmed == '':
+                    status += ' | blank'
+                if display is not None or web is not None:
                     if suggestions is not None:
                         try:
-                            # The suggestions belong to the confirmed reading on screen.
-                            words = suggestions.poll(prediction_text)
+                            words = suggestions.poll(confirmed_prefix)
                         except (RuntimeError, ValueError) as error:
                             prediction_error = f'単語予測を停止しました: {error}'
-                            if display.restore_mode is None:
+                            if display is None or display.restore_mode is None:
                                 print(prediction_error, file=sys.stderr, flush=True)
                             suggestions.close()
                             suggestions = None
                         else:
                             if words is not None:
-                                prediction_words = words
+                                confirmed_words = words
                     message = prediction_error
                     if not message:
+                        messages = []
                         if not tracked:
-                            message = '緑のガイドを画面に収めてください。'
-                        elif confirmed is None:
-                            message = '読み取りを確認中です。'
-                        elif prediction_text and prediction_words is None:
-                            message = '続きの候補を計算中です。'
-                        if confirmed is None and prediction_text:
-                            if prediction_words is None:
-                                message += ' 前回の確定した読みで候補を計算中です。'
-                            else:
-                                message += ' 前回の確定結果を表示しています。'
-                    display.update(prediction_text, prediction_words, message)
+                            messages.append('緑のガイドを画面に収めてください。')
+                        elif confirmed is None and not confirmed_text:
+                            messages.append('読み取りを確認中です。')
+                        elif confirmed is None and UNKNOWN not in confirmed_text:
+                            messages.append('読み取りを確認中です。前回の確定結果を表示しています。')
+                        if UNKNOWN in confirmed_text:
+                            messages.append('□は未確定の箇所です。')
+                        if args.predict_words and confirmed_prefix and confirmed_words is None:
+                            messages.append('続きの候補を計算中です。')
+                        elif args.predict_words and UNKNOWN in confirmed_text:
+                            messages.append('□より前の読みをもとに予測しています。' if confirmed_prefix
+                                            else '先頭の読みが確定すると候補を表示します。')
+                        message = ' '.join(messages)
+                    if display is not None:
+                        display.update(confirmed_text, confirmed_words, message)
             status_height = 52 if power is not None else 29
             cv2.rectangle(canvas,(0,0),(min(canvas.shape[1],850),status_height),(25,25,25),-1)
             cv2.putText(canvas,status,(6,21),cv2.FONT_HERSHEY_SIMPLEX,.55,(255,255,255),1)
             if power is not None:
                 cv2.putText(canvas, power.status(), (6, 43), cv2.FONT_HERSHEY_SIMPLEX,
                             .55, (255, 255, 255), 1)
+            if web is not None:
+                web.update(canvas, confirmed_text, confirmed_words, message)
+                time.sleep(.02)
+                continue
             cv2.imshow(name,grid.preview(canvas)[0]); key=cv2.waitKey(20)&255
             if key in (ord('q'),27): break
             if key==ord('p'):
                 if args.auto_read:
                     if display is None:
-                        print(candidate_text if stable_reads >= 3 and candidate_text else status)
+                        print(confirmed_text or status)
                     else:
                         display.inspect(candidate_text if probs is not None and candidate_text else status)
                 elif labels:
@@ -248,11 +299,16 @@ def main():
                 corners = [rects[i] for i in corner_indices]
                 probs = None
                 last_prediction = float('-inf')
+    except KeyboardInterrupt:
+        pass
     finally:
         if cap is not None: cap.release()
         if suggestions is not None:
             suggestions.close()
         if display is not None:
             display.close()
-        cv2.destroyAllWindows()
+        if web is not None:
+            web.close()
+        if not args.web_ui:
+            cv2.destroyAllWindows()
 if __name__=='__main__': main()

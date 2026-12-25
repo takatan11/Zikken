@@ -7,7 +7,7 @@
   <style>
     :root {
       color-scheme: light;
-      font-family: system-ui, "Hiragino Sans", "Yu Gothic", Meiryo, sans-serif;
+      font-family: system-ui, "Hiragino Sans", "Yu Gothic", Meiryo, "DejaVu Sans", "Segoe UI Symbol", sans-serif;
       color: #203c38;
       background: #f4f7f5;
     }
@@ -137,6 +137,7 @@
 
     .hint { font-size: 15px; color: #52655e; }
     .translation p, .prediction p { margin: 0; }
+    .translation #reading-status { margin-top: 12px; }
     #result, #prediction { white-space: pre-wrap; overflow-wrap: anywhere; }
 
     @media (max-width: 680px) {
@@ -160,13 +161,14 @@
       <section aria-labelledby="image-heading">
         <div class="panel-heading">
           <h2 id="image-heading">読み取り画像</h2>
-          <label class="picker">
+          <label class="picker" id="image-picker">
             画像を選択
             <input id="image-file" type="file" accept="image/*">
           </label>
         </div>
         <div class="preview" id="preview">
           <p class="hint" id="image-hint" role="status">点字の画像を選んでください</p>
+          <img id="reading-image" alt="読み取った点字の画像" hidden>
         </div>
       </section>
       <div class="stack">
@@ -177,6 +179,7 @@
           <div class="translation" aria-live="polite">
             <p class="hint" id="text-hint">翻訳結果がここに表示されます。</p>
             <p id="result"></p>
+            <p class="hint" id="reading-status" hidden></p>
           </div>
         </section>
         <section aria-labelledby="prediction-heading">
@@ -193,44 +196,42 @@
   </main>
   <script>
     const picker = document.getElementById("image-file");
-    const preview = document.getElementById("preview");
+    const image = document.getElementById("reading-image");
     const imageHint = document.getElementById("image-hint");
     const textHint = document.getElementById("text-hint");
     const result = document.getElementById("result");
+    const readingStatus = document.getElementById("reading-status");
     const predictionHint = document.getElementById("prediction-hint");
     const prediction = document.getElementById("prediction");
-    let activeImage;
     let fileUrl;
+    let live = false;
 
-    // 読み取り処理から、同じ画像のURLと翻訳文・予測をまとめて渡す。
+    function setText(element, text) {
+      if (element.textContent !== text) element.textContent = text;
+    }
+
     function showReading(imageUrl, translatedText = "", predictionText = "") {
-      activeImage?.remove();
       if (fileUrl && fileUrl !== imageUrl) {
         URL.revokeObjectURL(fileUrl);
         fileUrl = undefined;
       }
-      result.textContent = translatedText;
+      setText(result, translatedText);
       textHint.hidden = Boolean(translatedText);
-      prediction.textContent = predictionText;
+      setText(prediction, predictionText);
       predictionHint.hidden = Boolean(predictionText);
-      const image = new Image();
-      activeImage = image;
-      image.alt = "読み取った点字の画像";
+      if (imageUrl && image.getAttribute("src") !== imageUrl) image.src = imageUrl;
+    }
+
+    image.addEventListener("load", () => {
+      imageHint.hidden = true;
+      image.hidden = false;
+    });
+
+    image.addEventListener("error", () => {
       image.hidden = true;
       imageHint.hidden = false;
-      imageHint.textContent = "画像を読み込んでいます…";
-      image.onload = () => {
-        if (image !== activeImage) return;
-        imageHint.hidden = true;
-        image.hidden = false;
-      };
-      image.onerror = () => {
-        if (image !== activeImage) return;
-        imageHint.textContent = "画像を表示できません。別の画像を選んでください。";
-      };
-      preview.append(image);
-      image.src = imageUrl;
-    }
+      setText(imageHint, "読み取り画像を表示できません。");
+    });
 
     picker.addEventListener("change", () => {
       const file = picker.files[0];
@@ -240,6 +241,37 @@
       fileUrl = url;
       picker.value = "";
     });
+
+    function showStatus(text) {
+      setText(readingStatus, text);
+      readingStatus.hidden = !text;
+    }
+
+    async function refreshReading() {
+      try {
+        const response = await fetch("/reading");
+        if (!response.ok) throw new Error("Reading unavailable");
+        const reading = await response.json();
+        if (!live) {
+          document.getElementById("image-picker").hidden = true;
+          setText(imageHint, "読み取り画像を待っています。");
+          live = true;
+        }
+        const suggestions = reading.suggestions;
+        showReading(reading.image, reading.text,
+          suggestions?.map(({ kana, braille }) => `${kana}  ${braille}`).join("\n"));
+        setText(predictionHint, !reading.predictionEnabled ? "単語予測は無効です。"
+          : suggestions?.length === 0 ? "候補はありません。"
+          : "読み取りが確定すると候補を表示します。");
+        showStatus(reading.status);
+      } catch {
+        if (live) showStatus("認識プログラムへの接続を待っています。");
+      } finally {
+        if (live) setTimeout(refreshReading, 250);
+      }
+    }
+
+    if (location.protocol !== "file:") refreshReading();
   </script>
 </body>
 </html>

@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>点字リーダー</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: system-ui, "Hiragino Sans", "Yu Gothic", Meiryo, sans-serif;
+      color: #203c38;
+      background: #f4f7f5;
+    }
+
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    [hidden] { display: none !important; }
+
+    main {
+      width: min(1440px, 100%);
+      margin: auto;
+      padding: clamp(20px, 4vw, 64px);
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 32px;
+    }
+
+    .mark {
+      display: grid;
+      place-items: center;
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      background: #21594e;
+    }
+
+    .mark::before {
+      content: "";
+      width: 18px;
+      height: 27px;
+      background: radial-gradient(circle, #fff 2.5px, transparent 3px) 0 0 / 9px 9px;
+    }
+
+    h1 { margin: 0; font-size: clamp(24px, 3vw, 36px); }
+    h2 { margin: 0; font-size: 19px; }
+
+    .workspace {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 20px;
+    }
+
+    section {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      border: 1px solid #cfdad4;
+      border-radius: 16px;
+      background: white;
+      overflow: hidden;
+    }
+
+    .panel-heading {
+      min-height: 76px;
+      padding: 14px 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      border-bottom: 1px solid #dce4df;
+    }
+
+    .picker {
+      position: relative;
+      border-radius: 8px;
+      padding: 10px 16px;
+      background: #21594e;
+      color: white;
+      font-weight: 600;
+      font-size: 14px;
+    }
+
+    .picker:hover { background: #16473d; }
+    .picker:focus-within { outline: 3px solid #b25b19; outline-offset: 3px; }
+    .picker input {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      opacity: 0;
+      cursor: pointer;
+    }
+
+    :root { --panel-height: clamp(320px, 62vh, 720px); }
+    .preview { height: var(--panel-height); }
+
+    /* 右列：翻訳文と予測を上下半分ずつ並べる */
+    .stack {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      min-width: 0;
+      height: calc(var(--panel-height) + 78px);
+    }
+    .stack section { flex: 1 1 0; min-height: 0; }
+    .preview {
+      display: grid;
+      place-items: center;
+      padding: 18px;
+      background: #edf2ee;
+      background-image: radial-gradient(#cfdad3 1px, transparent 1px);
+      background-size: 16px 16px;
+    }
+
+    .preview img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+    .preview p {
+      margin: 0;
+      padding: 8px 14px;
+      border-radius: 8px;
+      background: #edf2ee;
+      text-align: center;
+    }
+
+    .translation, .prediction {
+      flex: 1 1 0;
+      min-height: 0;
+      overflow: auto;
+      padding: clamp(16px, 2.4vw, 32px);
+      line-height: 1.9;
+      font-size: 20px;
+    }
+
+    .hint { font-size: 15px; color: #52655e; }
+    .translation p, .prediction p { margin: 0; }
+    #result, #prediction { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+    @media (max-width: 680px) {
+      .workspace { grid-template-columns: 1fr; gap: 16px; }
+      header { margin-bottom: 20px; }
+      .panel-heading { min-height: 60px; padding: 12px 16px; }
+      .preview { height: 36vh; min-height: 200px; }
+      .stack { height: auto; gap: 16px; }
+      .stack section { flex: none; }
+      .translation, .prediction { flex: none; min-height: 140px; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <span class="mark" aria-hidden="true"></span>
+      <h1>点字リーダー</h1>
+    </header>
+    <div class="workspace">
+      <section aria-labelledby="image-heading">
+        <div class="panel-heading">
+          <h2 id="image-heading">読み取り画像</h2>
+          <label class="picker">
+            画像を選択
+            <input id="image-file" type="file" accept="image/*">
+          </label>
+        </div>
+        <div class="preview" id="preview">
+          <p class="hint" id="image-hint" role="status">点字の画像を選んでください</p>
+        </div>
+      </section>
+      <div class="stack">
+        <section aria-labelledby="translation-heading">
+          <div class="panel-heading">
+            <h2 id="translation-heading">翻訳文</h2>
+          </div>
+          <div class="translation" aria-live="polite">
+            <p class="hint" id="text-hint">翻訳結果がここに表示されます。</p>
+            <p id="result"></p>
+          </div>
+        </section>
+        <section aria-labelledby="prediction-heading">
+          <div class="panel-heading">
+            <h2 id="prediction-heading">予測</h2>
+          </div>
+          <div class="prediction" aria-live="polite">
+            <p class="hint" id="prediction-hint">予測結果がここに表示されます。</p>
+            <p id="prediction"></p>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+  <script>
+    const picker = document.getElementById("image-file");
+    const preview = document.getElementById("preview");
+    const imageHint = document.getElementById("image-hint");
+    const textHint = document.getElementById("text-hint");
+    const result = document.getElementById("result");
+    const predictionHint = document.getElementById("prediction-hint");
+    const prediction = document.getElementById("prediction");
+    let activeImage;
+    let fileUrl;
+
+    // 読み取り処理から、同じ画像のURLと翻訳文・予測をまとめて渡す。
+    function showReading(imageUrl, translatedText = "", predictionText = "") {
+      activeImage?.remove();
+      if (fileUrl && fileUrl !== imageUrl) {
+        URL.revokeObjectURL(fileUrl);
+        fileUrl = undefined;
+      }
+      result.textContent = translatedText;
+      textHint.hidden = Boolean(translatedText);
+      prediction.textContent = predictionText;
+      predictionHint.hidden = Boolean(predictionText);
+      const image = new Image();
+      activeImage = image;
+      image.alt = "読み取った点字の画像";
+      image.hidden = true;
+      imageHint.hidden = false;
+      imageHint.textContent = "画像を読み込んでいます…";
+      image.onload = () => {
+        if (image !== activeImage) return;
+        imageHint.hidden = true;
+        image.hidden = false;
+      };
+      image.onerror = () => {
+        if (image !== activeImage) return;
+        imageHint.textContent = "画像を表示できません。別の画像を選んでください。";
+      };
+      preview.append(image);
+      image.src = imageUrl;
+    }
+
+    picker.addEventListener("change", () => {
+      const file = picker.files[0];
+      if (!file) return;
+      const url = URL.createObjectURL(file);
+      showReading(url);
+      fileUrl = url;
+      picker.value = "";
+    });
+  </script>
+</body>
+</html>
